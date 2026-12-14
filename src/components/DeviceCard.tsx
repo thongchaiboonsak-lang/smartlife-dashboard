@@ -1,0 +1,675 @@
+"use client";
+
+import React, { useState } from "react";
+import {
+  Power,
+  Zap,
+  Lightbulb,
+  Wind,
+  Thermometer,
+  Droplets,
+  Battery,
+  DoorClosed,
+  DoorOpen,
+  Blinds,
+  Camera,
+  Sliders,
+  WifiOff,
+  Minus,
+  Plus,
+  Square,
+  ChevronUp,
+  ChevronDown,
+  Activity,
+} from "lucide-react";
+import type { DeviceStatusItem, SmartDevice } from "@/lib/types";
+import { dict, type Lang } from "@/lib/i18n";
+
+interface DeviceCardProps {
+  device: SmartDevice;
+  lang: Lang;
+  onSendCommands: (device: SmartDevice, commands: DeviceStatusItem[]) => Promise<void>;
+}
+
+const RGB_PRESETS = [
+  { name: "Warm", h: 32, s: 900, v: 900, hex: "#fb923c" },
+  { name: "Sky", h: 205, s: 850, v: 900, hex: "#38bdf8" },
+  { name: "Violet", h: 265, s: 900, v: 850, hex: "#a78bfa" },
+  { name: "Emerald", h: 155, s: 850, v: 850, hex: "#34d399" },
+  { name: "Rose", h: 340, s: 850, v: 900, hex: "#fb7185" },
+  { name: "Gold", h: 48, s: 900, v: 950, hex: "#facc15" },
+];
+
+function getStatusVal<T = unknown>(device: SmartDevice, code: string): T | undefined {
+  const found = device.status.find((s) => s.code === code);
+  return found?.value as T | undefined;
+}
+
+export function isDeviceActive(device: SmartDevice): boolean {
+  if (!device.online) return false;
+  return device.status.some(
+    (s) =>
+      (s.code === "switch" ||
+        s.code === "switch_1" ||
+        s.code === "switch_2" ||
+        s.code === "switch_led" ||
+        s.code.startsWith("switch_")) &&
+      s.value === true
+  );
+}
+
+export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardProps) {
+  const t = dict[lang];
+  const [busy, setBusy] = useState(false);
+
+  const active = isDeviceActive(device);
+
+  async function send(commands: DeviceStatusItem[]) {
+    if (!device.online || busy) return;
+    setBusy(true);
+    try {
+      await onSendCommands(device, commands);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderCategoryIcon() {
+    const cls = `w-5 h-5 ${active ? "text-sky-400" : "text-slate-400"}`;
+    switch (device.smartType) {
+      case "plug":
+        return <Zap className={cls} />;
+      case "switch":
+        return <Power className={cls} />;
+      case "light":
+        return <Lightbulb className={`w-5 h-5 ${active ? "text-amber-400" : "text-slate-400"}`} />;
+      case "ac":
+        return <Wind className={`w-5 h-5 ${active ? "text-cyan-400" : "text-slate-400"}`} />;
+      case "sensor":
+        return <Thermometer className="w-5 h-5 text-emerald-400" />;
+      case "curtain":
+        return <Blinds className="w-5 h-5 text-indigo-400" />;
+      case "camera":
+        return <Camera className="w-5 h-5 text-rose-400" />;
+      default:
+        return <Sliders className={cls} />;
+    }
+  }
+
+  function renderPlugControls() {
+    const sw = Boolean(getStatusVal<boolean>(device, "switch_1") ?? getStatusVal<boolean>(device, "switch"));
+    const swCode = device.status.some((s) => s.code === "switch_1") ? "switch_1" : "switch";
+    const rawPower = Number(getStatusVal<number>(device, "cur_power") ?? 0);
+    const rawVoltage = Number(getStatusVal<number>(device, "cur_voltage") ?? 0);
+    const rawCurrent = Number(getStatusVal<number>(device, "cur_current") ?? 0);
+    const rawEle = Number(getStatusVal<number>(device, "add_ele") ?? 0);
+
+    const watts = rawPower > 500 ? (rawPower / 10).toFixed(1) : rawPower.toFixed(1);
+    const volts = rawVoltage > 500 ? (rawVoltage / 10).toFixed(1) : rawVoltage.toFixed(1);
+    const kwh = rawEle > 100 ? (rawEle / 100).toFixed(2) : rawEle.toFixed(2);
+
+    return (
+      <div className="space-y-3 mt-3">
+        <div className="grid grid-cols-3 gap-2">
+          <div className="rounded-xl p-2 text-center border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>กำลังไฟ</div>
+            <div className="text-sm font-bold text-amber-400">{watts} W</div>
+          </div>
+          <div className="rounded-xl p-2 text-center border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>แรงดัน</div>
+            <div className="text-sm font-semibold">{volts} V</div>
+          </div>
+          <div className="rounded-xl p-2 text-center border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>กระแส</div>
+            <div className="text-sm font-semibold">{rawCurrent} mA</div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+          <span>พลังงานสะสม: <strong className="text-sky-400">{kwh} kWh</strong></span>
+          <button
+            onClick={() => send([{ code: swCode, value: !sw }])}
+            disabled={!device.online || busy}
+            className={`px-3.5 py-1.5 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+              sw
+                ? "bg-sky-500 text-white shadow-md shadow-sky-500/25"
+                : "bg-slate-700/60 text-slate-300 hover:bg-slate-700"
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            {sw ? t.on : t.off}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderSwitchControls() {
+    const switches = device.status.filter(
+      (s) => typeof s.value === "boolean" && (s.code === "switch" || s.code.startsWith("switch_"))
+    );
+    return (
+      <div className="flex flex-wrap gap-2 mt-4">
+        {switches.map((sw, idx) => {
+          const isOn = Boolean(sw.value);
+          return (
+            <button
+              key={sw.code}
+              onClick={() => send([{ code: sw.code, value: !isOn }])}
+              disabled={!device.online || busy}
+              className={`flex-1 min-w-[96px] py-2.5 px-3 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${
+                isOn
+                  ? "bg-sky-500 text-white shadow-md shadow-sky-500/25"
+                  : "border hover:border-sky-500/40"
+              }`}
+              style={!isOn ? { borderColor: "var(--border-subtle)" } : undefined}
+            >
+              <Power className="w-3.5 h-3.5" />
+              {switches.length > 1 ? `ช่อง ${idx + 1} (${isOn ? t.on : t.off})` : isOn ? t.on : t.off}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderLightControls() {
+    const swCode = device.status.some((s) => s.code === "switch_led") ? "switch_led" : "switch";
+    const isOn = Boolean(getStatusVal<boolean>(device, swCode));
+    const workMode = String(getStatusVal<string>(device, "work_mode") || "white");
+    const brightCode = device.status.some((s) => s.code === "bright_value_v2")
+      ? "bright_value_v2"
+      : "bright_value";
+    const brightRaw = Number(getStatusVal<number>(device, brightCode) ?? 500);
+    const brightPct = Math.round((brightRaw / 1000) * 100);
+    const tempCode = device.status.some((s) => s.code === "temp_value_v2")
+      ? "temp_value_v2"
+      : "temp_value";
+    const tempRaw = Number(getStatusVal<number>(device, tempCode) ?? 500);
+
+    return (
+      <div className="space-y-3 mt-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex rounded-lg p-0.5 border text-[11px]" style={{ borderColor: "var(--border-subtle)" }}>
+            <button
+              onClick={() => send([{ code: "work_mode", value: "white" }])}
+              disabled={!device.online || busy}
+              className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                workMode === "white" ? "bg-amber-500/20 text-amber-400 font-semibold" : ""
+              }`}
+            >
+              {t.modeWhite}
+            </button>
+            <button
+              onClick={() => send([{ code: "work_mode", value: "colour" }])}
+              disabled={!device.online || busy}
+              className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                workMode === "colour" ? "bg-purple-500/20 text-purple-400 font-semibold" : ""
+              }`}
+            >
+              {t.modeColour}
+            </button>
+          </div>
+          <button
+            onClick={() => send([{ code: swCode, value: !isOn }])}
+            disabled={!device.online || busy}
+            className={`px-3.5 py-1.5 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+              isOn
+                ? "bg-amber-500 text-slate-950 shadow-md shadow-amber-500/25"
+                : "bg-slate-700/60 text-slate-300"
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            {isOn ? t.on : t.off}
+          </button>
+        </div>
+
+        <div>
+          <div className="flex justify-between text-[11px] mb-1" style={{ color: "var(--text-secondary)" }}>
+            <span>{t.brightness}</span>
+            <span className="font-semibold">{brightPct}%</span>
+          </div>
+          <input
+            type="range"
+            min={10}
+            max={1000}
+            step={10}
+            defaultValue={brightRaw}
+            key={`${device.id}-bright-${brightRaw}`}
+            onMouseUp={(e) => send([{ code: brightCode, value: Number(e.currentTarget.value) }])}
+            onTouchEnd={(e) => send([{ code: brightCode, value: Number(e.currentTarget.value) }])}
+            disabled={!device.online || busy}
+            className="w-full h-1.5 rounded-lg cursor-pointer"
+          />
+        </div>
+
+        {workMode === "white" ? (
+          <div>
+            <div className="flex justify-between text-[11px] mb-1" style={{ color: "var(--text-secondary)" }}>
+              <span>{t.colorTemp}</span>
+              <span>Warm ↔ Cool</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1000}
+              step={20}
+              defaultValue={tempRaw}
+              key={`${device.id}-temp-${tempRaw}`}
+              onMouseUp={(e) => send([{ code: tempCode, value: Number(e.currentTarget.value) }])}
+              onTouchEnd={(e) => send([{ code: tempCode, value: Number(e.currentTarget.value) }])}
+              disabled={!device.online || busy}
+              className="w-full h-1.5 rounded-lg cursor-pointer"
+            />
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-1.5 pt-1">
+            {RGB_PRESETS.map((preset) => (
+              <button
+                key={preset.name}
+                title={preset.name}
+                onClick={() =>
+                  send([
+                    { code: "work_mode", value: "colour" },
+                    {
+                      code: "colour_data_v2",
+                      value: JSON.stringify({ h: preset.h, s: preset.s, v: preset.v }),
+                    },
+                  ])
+                }
+                disabled={!device.online || busy}
+                className="w-7 h-7 rounded-full border-2 border-white/20 hover:scale-110 transition cursor-pointer"
+                style={{ backgroundColor: preset.hex }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderAcControls() {
+    const isOn = Boolean(getStatusVal<boolean>(device, "switch"));
+    const tempSet = Number(getStatusVal<number>(device, "temp_set") ?? 25);
+    const tempCur = getStatusVal<number>(device, "temp_current");
+    const mode = String(getStatusVal<string>(device, "mode") || "cool");
+    const fan = String(getStatusVal<string>(device, "fan_speed_enum") || "auto");
+
+    return (
+      <div className="space-y-3 mt-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => send([{ code: "temp_set", value: Math.max(16, tempSet - 1) }])}
+              disabled={!device.online || busy || !isOn}
+              className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-sky-400 transition disabled:opacity-40 cursor-pointer"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <div className="text-center min-w-[64px]">
+              <div className="text-2xl font-bold text-cyan-400 leading-none">{tempSet}°C</div>
+              {tempCur !== undefined && (
+                <div className="text-[10px] mt-1" style={{ color: "var(--text-muted)" }}>
+                  ห้อง {tempCur}°C
+                </div>
+              )}
+            </div>
+            <button
+              onClick={() => send([{ code: "temp_set", value: Math.min(30, tempSet + 1) }])}
+              disabled={!device.online || busy || !isOn}
+              className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-sky-400 transition disabled:opacity-40 cursor-pointer"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            onClick={() => send([{ code: "switch", value: !isOn }])}
+            disabled={!device.online || busy}
+            className={`px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+              isOn
+                ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/25"
+                : "bg-slate-700/60 text-slate-300"
+            }`}
+          >
+            <Power className="w-3.5 h-3.5" />
+            {isOn ? t.on : t.off}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          {["cool", "dry", "fan", "auto"].map((m) => (
+            <button
+              key={m}
+              onClick={() => send([{ code: "mode", value: m }])}
+              disabled={!device.online || busy || !isOn}
+              className={`py-1 rounded-lg text-[11px] uppercase font-medium transition cursor-pointer disabled:opacity-40 ${
+                mode === m ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/40" : "border"
+              }`}
+              style={mode !== m ? { borderColor: "var(--border-subtle)" } : undefined}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-4 gap-1">
+          {["auto", "low", "mid", "high"].map((f) => (
+            <button
+              key={f}
+              onClick={() => send([{ code: "fan_speed_enum", value: f }])}
+              disabled={!device.online || busy || !isOn}
+              className={`py-1 rounded-lg text-[10px] uppercase transition cursor-pointer disabled:opacity-40 ${
+                fan === f ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/40" : "border"
+              }`}
+              style={fan !== f ? { borderColor: "var(--border-subtle)" } : undefined}
+            >
+              Fan {f}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  function renderSensorControls() {
+    const rawTemp = getStatusVal<number>(device, "va_temperature");
+    const humidity = getStatusVal<number>(device, "va_humidity");
+    const door = getStatusVal<boolean>(device, "doorcontact_state");
+    const battery = getStatusVal<number>(device, "battery_percentage");
+
+    return (
+      <div className="space-y-2.5 mt-3">
+        <div className="grid grid-cols-2 gap-2">
+          {rawTemp !== undefined && (
+            <div className="rounded-xl p-2.5 border flex items-center gap-2" style={{ borderColor: "var(--border-subtle)" }}>
+              <Thermometer className="w-4 h-4 text-rose-400 shrink-0" />
+              <div>
+                <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>อุณหภูมิ</div>
+                <div className="text-base font-bold">
+                  {rawTemp > 100 ? (rawTemp / 10).toFixed(1) : rawTemp}°C
+                </div>
+              </div>
+            </div>
+          )}
+          {humidity !== undefined && (
+            <div className="rounded-xl p-2.5 border flex items-center gap-2" style={{ borderColor: "var(--border-subtle)" }}>
+              <Droplets className="w-4 h-4 text-sky-400 shrink-0" />
+              <div>
+                <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>ความชื้น</div>
+                <div className="text-base font-bold">{humidity}%</div>
+              </div>
+            </div>
+          )}
+          {door !== undefined && (
+            <div
+              className={`col-span-2 rounded-xl p-2.5 border flex items-center justify-between ${
+                door ? "bg-amber-500/15 border-amber-500/40" : "bg-emerald-500/10 border-emerald-500/30"
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {door ? (
+                  <DoorOpen className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <DoorClosed className="w-4 h-4 text-emerald-400" />
+                )}
+                <span className="text-xs font-semibold">
+                  {door ? t.doorOpen : t.doorClosed}
+                </span>
+              </div>
+              <span className="text-[10px] uppercase tracking-wider" style={{ color: "var(--text-muted)" }}>
+                Contact
+              </span>
+            </div>
+          )}
+        </div>
+        {battery !== undefined && (
+          <div className="flex items-center justify-end gap-1 text-[11px]" style={{ color: "var(--text-muted)" }}>
+            <Battery className="w-3.5 h-3.5 text-emerald-400" />
+            <span>แบตเตอรี่ {battery}%</span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderCurtainControls() {
+    const pct = Number(getStatusVal<number>(device, "percent_control") ?? getStatusVal<number>(device, "percent_state") ?? 0);
+    return (
+      <div className="space-y-3 mt-3">
+        <div>
+          <div className="flex justify-between text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
+            <span>ตำแหน่งม่าน</span>
+            <span className="font-bold text-indigo-400">{pct}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={5}
+            defaultValue={pct}
+            key={`${device.id}-curtain-${pct}`}
+            onMouseUp={(e) => send([{ code: "percent_control", value: Number(e.currentTarget.value) }])}
+            onTouchEnd={(e) => send([{ code: "percent_control", value: Number(e.currentTarget.value) }])}
+            disabled={!device.online || busy}
+            className="w-full h-1.5 rounded-lg cursor-pointer"
+          />
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          <button
+            onClick={() => send([{ code: "control", value: "open" }])}
+            disabled={!device.online || busy}
+            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-indigo-400 transition cursor-pointer"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <ChevronUp className="w-3.5 h-3.5" /> {t.open}
+          </button>
+          <button
+            onClick={() => send([{ code: "control", value: "stop" }])}
+            disabled={!device.online || busy}
+            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-amber-400 transition cursor-pointer"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <Square className="w-3 h-3" /> {t.stop}
+          </button>
+          <button
+            onClick={() => send([{ code: "control", value: "close" }])}
+            disabled={!device.online || busy}
+            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-indigo-400 transition cursor-pointer"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <ChevronDown className="w-3.5 h-3.5" /> {t.close}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderCameraControls() {
+    const motion = Boolean(getStatusVal<boolean>(device, "motion_switch"));
+    const indicator = Boolean(getStatusVal<boolean>(device, "basic_indicator"));
+    const night = String(getStatusVal<string>(device, "basic_nightvision") || "auto");
+    const sd = Number(getStatusVal<number>(device, "sd_status") ?? 0);
+
+    return (
+      <div className="space-y-2.5 mt-3">
+        <div className="flex items-center justify-between text-xs">
+          <span style={{ color: "var(--text-secondary)" }}>{t.motionDetect}</span>
+          <button
+            onClick={() => send([{ code: "motion_switch", value: !motion }])}
+            disabled={!device.online || busy}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+              motion ? "bg-emerald-500/20 text-emerald-400" : "bg-slate-700/50 text-slate-400"
+            }`}
+          >
+            {motion ? t.on : t.off}
+          </button>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span style={{ color: "var(--text-secondary)" }}>{t.statusLed}</span>
+          <button
+            onClick={() => send([{ code: "basic_indicator", value: !indicator }])}
+            disabled={!device.online || busy}
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+              indicator ? "bg-sky-500/20 text-sky-400" : "bg-slate-700/50 text-slate-400"
+            }`}
+          >
+            {indicator ? t.on : t.off}
+          </button>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <span style={{ color: "var(--text-secondary)" }}>{t.nightVision}</span>
+          <div className="flex gap-1">
+            {["auto", "on", "off"].map((v) => (
+              <button
+                key={v}
+                onClick={() => send([{ code: "basic_nightvision", value: v }])}
+                disabled={!device.online || busy}
+                className={`px-2 py-0.5 rounded-md text-[10px] uppercase cursor-pointer ${
+                  night === v ? "bg-rose-500/20 text-rose-400 font-semibold" : "border"
+                }`}
+                style={night !== v ? { borderColor: "var(--border-subtle)" } : undefined}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+        {sd === 1 && (
+          <div className="text-[11px] text-emerald-400 flex items-center gap-1 pt-1">
+            <Activity className="w-3 h-3" /> {t.sdCardOk}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderGenericControls() {
+    return (
+      <div className="space-y-2 mt-3">
+        {device.status.map((st) => {
+          const spec = device.functions?.find((f) => f.code === st.code);
+          if (typeof st.value === "boolean") {
+            return (
+              <div key={st.code} className="flex items-center justify-between text-xs">
+                <span className="capitalize" style={{ color: "var(--text-secondary)" }}>
+                  {st.code.replace(/_/g, " ")}
+                </span>
+                <button
+                  onClick={() => send([{ code: st.code, value: !st.value }])}
+                  disabled={!device.online || busy}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                    st.value ? "bg-sky-500 text-white" : "bg-slate-700/60 text-slate-300"
+                  }`}
+                >
+                  {st.value ? t.on : t.off}
+                </button>
+              </div>
+            );
+          }
+
+          if (spec?.type === "Enum" && spec.values) {
+            try {
+              const parsed = JSON.parse(spec.values) as { range?: string[] };
+              if (Array.isArray(parsed.range)) {
+                return (
+                  <div key={st.code} className="space-y-1">
+                    <div className="text-[11px] capitalize" style={{ color: "var(--text-secondary)" }}>
+                      {st.code.replace(/_/g, " ")}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {parsed.range.map((opt) => (
+                        <button
+                          key={opt}
+                          onClick={() => send([{ code: st.code, value: opt }])}
+                          disabled={!device.online || busy}
+                          className={`px-2 py-0.5 rounded-md text-[10px] uppercase cursor-pointer ${
+                            st.value === opt
+                              ? "bg-sky-500/20 text-sky-400 border border-sky-500/40 font-semibold"
+                              : "border"
+                          }`}
+                          style={st.value !== opt ? { borderColor: "var(--border-subtle)" } : undefined}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              }
+            } catch {
+              // ignore invalid JSON
+            }
+          }
+
+          return (
+            <div key={st.code} className="flex items-center justify-between text-xs">
+              <span className="capitalize" style={{ color: "var(--text-secondary)" }}>
+                {st.code.replace(/_/g, " ")}
+              </span>
+              <span className="font-semibold text-emerald-400">
+                {String(st.value)}
+                {st.code === "pm25" ? " µg/m³" : ""}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between ${
+        active ? "glass-card-active shadow-lg shadow-sky-500/5" : "glass-card"
+      } ${!device.online ? "opacity-65" : ""}`}
+    >
+      <div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                active ? "bg-sky-500/15" : "bg-slate-500/10"
+              }`}
+            >
+              {renderCategoryIcon()}
+            </div>
+            <div className="min-w-0">
+              <h3 className="font-semibold text-sm truncate" title={device.name}>
+                {device.name}
+              </h3>
+              <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>
+                {device.room} • {device.productName}
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-medium flex items-center gap-1 ${
+              device.online
+                ? "bg-emerald-500/15 text-emerald-400"
+                : "bg-slate-500/20 text-slate-400"
+            }`}
+          >
+            {device.online ? (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            ) : (
+              <WifiOff className="w-2.5 h-2.5" />
+            )}
+            {device.online ? t.online : t.offline}
+          </span>
+        </div>
+
+        {device.smartType === "plug" && renderPlugControls()}
+        {device.smartType === "switch" && renderSwitchControls()}
+        {device.smartType === "light" && renderLightControls()}
+        {device.smartType === "ac" && renderAcControls()}
+        {device.smartType === "sensor" && renderSensorControls()}
+        {device.smartType === "curtain" && renderCurtainControls()}
+        {device.smartType === "camera" && renderCameraControls()}
+        {device.smartType === "other" && renderGenericControls()}
+      </div>
+    </div>
+  );
+}
