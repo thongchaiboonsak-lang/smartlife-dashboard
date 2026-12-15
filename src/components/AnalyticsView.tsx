@@ -46,7 +46,22 @@ export default function AnalyticsView({ lang }: AnalyticsViewProps) {
   }
 
   useEffect(() => {
-    loadAnalytics();
+    let active = true;
+    apiFetch("/api/analytics?hours=24")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setPower(data.powerHistory || []);
+        setTemp(data.temperatureHistory || []);
+        setHumidity(data.humidityHistory || []);
+        setLogs(data.logs || []);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const powerChartData = power.map((p) => ({

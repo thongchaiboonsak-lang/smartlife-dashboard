@@ -5,7 +5,7 @@ import {
   Power,
   Zap,
   Lightbulb,
-  Wind,
+  Fan,
   Thermometer,
   Droplets,
   Battery,
@@ -24,10 +24,12 @@ import {
 } from "lucide-react";
 import type { DeviceStatusItem, SmartDevice } from "@/lib/types";
 import { dict, type Lang } from "@/lib/i18n";
+import { AnimatedNumber, TactileToggle } from "./MotionPrimitives";
 
 interface DeviceCardProps {
   device: SmartDevice;
   lang: Lang;
+  index?: number;
   onSendCommands: (device: SmartDevice, commands: DeviceStatusItem[]) => Promise<void>;
 }
 
@@ -39,6 +41,13 @@ const RGB_PRESETS = [
   { name: "Rose", h: 340, s: 850, v: 900, hex: "#fb7185" },
   { name: "Gold", h: 48, s: 900, v: 950, hex: "#facc15" },
 ];
+
+const FAN_DURATION: Record<string, string> = {
+  low: "3.2s",
+  auto: "2.2s",
+  mid: "1.5s",
+  high: "0.85s",
+};
 
 function getStatusVal<T = unknown>(device: SmartDevice, code: string): T | undefined {
   const found = device.status.find((s) => s.code === code);
@@ -58,7 +67,30 @@ export function isDeviceActive(device: SmartDevice): boolean {
   );
 }
 
-export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardProps) {
+function getLightGlowHex(device: SmartDevice): string {
+  const workMode = String(getStatusVal<string>(device, "work_mode") || "white");
+  if (workMode === "colour") {
+    const rawColour = getStatusVal<string | { h?: number }>(device, "colour_data_v2");
+    try {
+      const parsed = typeof rawColour === "string" ? JSON.parse(rawColour) : rawColour;
+      if (parsed && typeof parsed.h === "number") {
+        return `hsl(${parsed.h}, 85%, 62%)`;
+      }
+    } catch {
+      // fallback
+    }
+    return "#a78bfa";
+  }
+  const tempRaw = Number(
+    getStatusVal<number>(device, "temp_value_v2") ??
+      getStatusVal<number>(device, "temp_value") ??
+      500
+  );
+  // Warm amber (0) -> Neutral white -> Cool sky-white (1000)
+  return tempRaw < 400 ? "#fbbf24" : tempRaw > 700 ? "#bae6fd" : "#fde68a";
+}
+
+export default function DeviceCard({ device, lang, index = 0, onSendCommands }: DeviceCardProps) {
   const t = dict[lang];
   const [busy, setBusy] = useState(false);
 
@@ -75,16 +107,51 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
   }
 
   function renderCategoryIcon() {
-    const cls = `w-5 h-5 ${active ? "text-sky-400" : "text-slate-400"}`;
+    const cls = `w-5 h-5 transition-colors duration-300 ${active ? "text-sky-400" : "text-slate-400"}`;
     switch (device.smartType) {
       case "plug":
-        return <Zap className={cls} />;
+        return <Zap className={`w-5 h-5 transition-colors duration-300 ${active ? "text-amber-400" : "text-slate-400"}`} />;
       case "switch":
         return <Power className={cls} />;
-      case "light":
-        return <Lightbulb className={`w-5 h-5 ${active ? "text-amber-400" : "text-slate-400"}`} />;
-      case "ac":
-        return <Wind className={`w-5 h-5 ${active ? "text-cyan-400" : "text-slate-400"}`} />;
+      case "light": {
+        const glowColor = getLightGlowHex(device);
+        const brightRaw = Number(
+          getStatusVal<number>(device, "bright_value_v2") ??
+            getStatusVal<number>(device, "bright_value") ??
+            600
+        );
+        const glowOpacity = active ? Math.max(0.22, Math.min(0.75, brightRaw / 1100)) : 0;
+        return (
+          <div className="relative flex items-center justify-center">
+            <span
+              className={`absolute inset-0 rounded-full blur-md transition-all duration-500 ${
+                active ? "gentle-breath" : ""
+              }`}
+              style={{
+                backgroundColor: glowColor,
+                opacity: glowOpacity,
+                transform: active ? "scale(1.5)" : "scale(0.6)",
+              }}
+            />
+            <Lightbulb
+              className="w-5 h-5 relative z-10 transition-colors duration-300"
+              style={{ color: active ? glowColor : "#94a3b8" }}
+            />
+          </div>
+        );
+      }
+      case "ac": {
+        const fan = String(getStatusVal<string>(device, "fan_speed_enum") || "auto");
+        const dur = FAN_DURATION[fan] || "2.2s";
+        return (
+          <Fan
+            className={`w-5 h-5 transition-colors duration-300 ${
+              active ? "text-cyan-400 fan-spinning" : "text-slate-400"
+            }`}
+            style={active ? ({ "--fan-duration": dur } as React.CSSProperties) : undefined}
+          />
+        );
+      }
       case "sensor":
         return <Thermometer className="w-5 h-5 text-emerald-400" />;
       case "curtain":
@@ -97,47 +164,66 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
   }
 
   function renderPlugControls() {
-    const sw = Boolean(getStatusVal<boolean>(device, "switch_1") ?? getStatusVal<boolean>(device, "switch"));
+    const sw = Boolean(
+      getStatusVal<boolean>(device, "switch_1") ?? getStatusVal<boolean>(device, "switch")
+    );
     const swCode = device.status.some((s) => s.code === "switch_1") ? "switch_1" : "switch";
     const rawPower = Number(getStatusVal<number>(device, "cur_power") ?? 0);
     const rawVoltage = Number(getStatusVal<number>(device, "cur_voltage") ?? 0);
     const rawCurrent = Number(getStatusVal<number>(device, "cur_current") ?? 0);
     const rawEle = Number(getStatusVal<number>(device, "add_ele") ?? 0);
 
-    const watts = rawPower > 500 ? (rawPower / 10).toFixed(1) : rawPower.toFixed(1);
+    const wattsNum = rawPower > 500 ? rawPower / 10 : rawPower;
     const volts = rawVoltage > 500 ? (rawVoltage / 10).toFixed(1) : rawVoltage.toFixed(1);
     const kwh = rawEle > 100 ? (rawEle / 100).toFixed(2) : rawEle.toFixed(2);
+    const loadPct = Math.min(100, Math.max(0, (wattsNum / 500) * 100));
 
     return (
       <div className="space-y-3 mt-3">
         <div className="grid grid-cols-3 gap-2">
           <div className="rounded-xl p-2 text-center border" style={{ borderColor: "var(--border-subtle)" }}>
             <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>กำลังไฟ</div>
-            <div className="text-sm font-bold text-amber-400">{watts} W</div>
+            <div className="text-sm font-bold text-amber-400">
+              <AnimatedNumber value={wattsNum} decimals={1} suffix=" W" />
+            </div>
           </div>
           <div className="rounded-xl p-2 text-center border" style={{ borderColor: "var(--border-subtle)" }}>
             <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>แรงดัน</div>
-            <div className="text-sm font-semibold">{volts} V</div>
+            <div className="text-sm font-semibold tabular-nums">{volts} V</div>
           </div>
           <div className="rounded-xl p-2 text-center border" style={{ borderColor: "var(--border-subtle)" }}>
             <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>กระแส</div>
-            <div className="text-sm font-semibold">{rawCurrent} mA</div>
+            <div className="text-sm font-semibold tabular-nums">{rawCurrent} mA</div>
           </div>
         </div>
-        <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
-          <span>พลังงานสะสม: <strong className="text-sky-400">{kwh} kWh</strong></span>
-          <button
-            onClick={() => send([{ code: swCode, value: !sw }])}
-            disabled={!device.online || busy}
-            className={`px-3.5 py-1.5 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
-              sw
-                ? "bg-sky-500 text-white shadow-md shadow-sky-500/25"
-                : "bg-slate-700/60 text-slate-300 hover:bg-slate-700"
+
+        {/* Subtle live power load bar */}
+        <div
+          className="h-1.5 w-full rounded-full overflow-hidden"
+          style={{ background: "var(--border-subtle)" }}
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-500 ${
+              sw && wattsNum > 0 ? "bg-amber-400/80 power-flow-bar" : "bg-slate-600/40"
             }`}
-          >
-            <Power className="w-3.5 h-3.5" />
-            {sw ? t.on : t.off}
-          </button>
+            style={{ width: `${sw ? Math.max(6, loadPct) : 0}%` }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-xs" style={{ color: "var(--text-secondary)" }}>
+          <span>
+            พลังงานสะสม: <strong className="text-sky-400 tabular-nums">{kwh} kWh</strong>
+          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium">{sw ? t.on : t.off}</span>
+            <TactileToggle
+              checked={sw}
+              accent="amber"
+              disabled={!device.online || busy}
+              label={device.name}
+              onChange={() => send([{ code: swCode, value: !sw }])}
+            />
+          </div>
         </div>
       </div>
     );
@@ -148,24 +234,29 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
       (s) => typeof s.value === "boolean" && (s.code === "switch" || s.code.startsWith("switch_"))
     );
     return (
-      <div className="flex flex-wrap gap-2 mt-4">
+      <div className="space-y-2 mt-4">
         {switches.map((sw, idx) => {
           const isOn = Boolean(sw.value);
           return (
-            <button
+            <div
               key={sw.code}
-              onClick={() => send([{ code: sw.code, value: !isOn }])}
-              disabled={!device.online || busy}
-              className={`flex-1 min-w-[96px] py-2.5 px-3 rounded-xl font-semibold text-xs flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${
-                isOn
-                  ? "bg-sky-500 text-white shadow-md shadow-sky-500/25"
-                  : "border hover:border-sky-500/40"
-              }`}
-              style={!isOn ? { borderColor: "var(--border-subtle)" } : undefined}
+              className="flex items-center justify-between px-3 py-2 rounded-xl border transition-colors duration-200"
+              style={{
+                borderColor: isOn ? "var(--border-active)" : "var(--border-subtle)",
+                background: isOn ? "rgba(56, 189, 248, 0.06)" : "transparent",
+              }}
             >
-              <Power className="w-3.5 h-3.5" />
-              {switches.length > 1 ? `ช่อง ${idx + 1} (${isOn ? t.on : t.off})` : isOn ? t.on : t.off}
-            </button>
+              <span className="text-xs font-medium">
+                {switches.length > 1 ? `สวิตช์ช่อง ${idx + 1}` : isOn ? t.on : t.off}
+              </span>
+              <TactileToggle
+                checked={isOn}
+                accent="sky"
+                disabled={!device.online || busy}
+                label={`${device.name} ${idx + 1}`}
+                onChange={() => send([{ code: sw.code, value: !isOn }])}
+              />
+            </div>
           );
         })}
       </div>
@@ -193,7 +284,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
             <button
               onClick={() => send([{ code: "work_mode", value: "white" }])}
               disabled={!device.online || busy}
-              className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md transition-all duration-200 cursor-pointer tactile-press ${
                 workMode === "white" ? "bg-amber-500/20 text-amber-400 font-semibold" : ""
               }`}
             >
@@ -202,31 +293,31 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
             <button
               onClick={() => send([{ code: "work_mode", value: "colour" }])}
               disabled={!device.online || busy}
-              className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+              className={`px-2.5 py-1 rounded-md transition-all duration-200 cursor-pointer tactile-press ${
                 workMode === "colour" ? "bg-purple-500/20 text-purple-400 font-semibold" : ""
               }`}
             >
               {t.modeColour}
             </button>
           </div>
-          <button
-            onClick={() => send([{ code: swCode, value: !isOn }])}
-            disabled={!device.online || busy}
-            className={`px-3.5 py-1.5 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
-              isOn
-                ? "bg-amber-500 text-slate-950 shadow-md shadow-amber-500/25"
-                : "bg-slate-700/60 text-slate-300"
-            }`}
-          >
-            <Power className="w-3.5 h-3.5" />
-            {isOn ? t.on : t.off}
-          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium" style={{ color: "var(--text-secondary)" }}>
+              {isOn ? t.on : t.off}
+            </span>
+            <TactileToggle
+              checked={isOn}
+              accent="amber"
+              disabled={!device.online || busy}
+              label={device.name}
+              onChange={() => send([{ code: swCode, value: !isOn }])}
+            />
+          </div>
         </div>
 
         <div>
           <div className="flex justify-between text-[11px] mb-1" style={{ color: "var(--text-secondary)" }}>
             <span>{t.brightness}</span>
-            <span className="font-semibold">{brightPct}%</span>
+            <AnimatedNumber value={brightPct} suffix="%" className="font-semibold" />
           </div>
           <input
             type="range"
@@ -277,7 +368,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
                   ])
                 }
                 disabled={!device.online || busy}
-                className="w-7 h-7 rounded-full border-2 border-white/20 hover:scale-110 transition cursor-pointer"
+                className="w-7 h-7 rounded-full border-2 border-white/25 hover:scale-110 active:scale-95 transition-transform duration-200 cursor-pointer"
                 style={{ backgroundColor: preset.hex }}
               />
             ))}
@@ -301,13 +392,15 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
             <button
               onClick={() => send([{ code: "temp_set", value: Math.max(16, tempSet - 1) }])}
               disabled={!device.online || busy || !isOn}
-              className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-sky-400 transition disabled:opacity-40 cursor-pointer"
+              className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-cyan-400 disabled:opacity-40 cursor-pointer tactile-press"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <Minus className="w-4 h-4" />
             </button>
-            <div className="text-center min-w-[64px]">
-              <div className="text-2xl font-bold text-cyan-400 leading-none">{tempSet}°C</div>
+            <div className="text-center min-w-[68px]">
+              <div className="text-2xl font-bold text-cyan-400 leading-none">
+                <AnimatedNumber value={tempSet} suffix="°C" durationMs={260} />
+              </div>
               {tempCur !== undefined && (
                 <div className="text-[10px] mt-1" style={{ color: "var(--text-muted)" }}>
                   ห้อง {tempCur}°C
@@ -317,25 +410,25 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
             <button
               onClick={() => send([{ code: "temp_set", value: Math.min(30, tempSet + 1) }])}
               disabled={!device.online || busy || !isOn}
-              className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-sky-400 transition disabled:opacity-40 cursor-pointer"
+              className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-cyan-400 disabled:opacity-40 cursor-pointer tactile-press"
               style={{ borderColor: "var(--border-subtle)" }}
             >
               <Plus className="w-4 h-4" />
             </button>
           </div>
 
-          <button
-            onClick={() => send([{ code: "switch", value: !isOn }])}
-            disabled={!device.online || busy}
-            className={`px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
-              isOn
-                ? "bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/25"
-                : "bg-slate-700/60 text-slate-300"
-            }`}
-          >
-            <Power className="w-3.5 h-3.5" />
-            {isOn ? t.on : t.off}
-          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium" style={{ color: "var(--text-secondary)" }}>
+              {isOn ? t.on : t.off}
+            </span>
+            <TactileToggle
+              checked={isOn}
+              accent="cyan"
+              disabled={!device.online || busy}
+              label={device.name}
+              onChange={() => send([{ code: "switch", value: !isOn }])}
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-4 gap-1">
@@ -344,7 +437,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
               key={m}
               onClick={() => send([{ code: "mode", value: m }])}
               disabled={!device.online || busy || !isOn}
-              className={`py-1 rounded-lg text-[11px] uppercase font-medium transition cursor-pointer disabled:opacity-40 ${
+              className={`py-1 rounded-lg text-[11px] uppercase font-medium transition-all duration-200 cursor-pointer disabled:opacity-40 tactile-press ${
                 mode === m ? "bg-cyan-500/20 text-cyan-400 border border-cyan-500/40" : "border"
               }`}
               style={mode !== m ? { borderColor: "var(--border-subtle)" } : undefined}
@@ -360,7 +453,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
               key={f}
               onClick={() => send([{ code: "fan_speed_enum", value: f }])}
               disabled={!device.online || busy || !isOn}
-              className={`py-1 rounded-lg text-[10px] uppercase transition cursor-pointer disabled:opacity-40 ${
+              className={`py-1 rounded-lg text-[10px] uppercase transition-all duration-200 cursor-pointer disabled:opacity-40 tactile-press ${
                 fan === f ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/40" : "border"
               }`}
               style={fan !== f ? { borderColor: "var(--border-subtle)" } : undefined}
@@ -388,7 +481,11 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
               <div>
                 <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>อุณหภูมิ</div>
                 <div className="text-base font-bold">
-                  {rawTemp > 100 ? (rawTemp / 10).toFixed(1) : rawTemp}°C
+                  <AnimatedNumber
+                    value={rawTemp > 100 ? rawTemp / 10 : rawTemp}
+                    decimals={1}
+                    suffix="°C"
+                  />
                 </div>
               </div>
             </div>
@@ -398,13 +495,15 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
               <Droplets className="w-4 h-4 text-sky-400 shrink-0" />
               <div>
                 <div className="text-[10px]" style={{ color: "var(--text-muted)" }}>ความชื้น</div>
-                <div className="text-base font-bold">{humidity}%</div>
+                <div className="text-base font-bold">
+                  <AnimatedNumber value={humidity} suffix="%" />
+                </div>
               </div>
             </div>
           )}
           {door !== undefined && (
             <div
-              className={`col-span-2 rounded-xl p-2.5 border flex items-center justify-between ${
+              className={`col-span-2 rounded-xl p-2.5 border flex items-center justify-between transition-colors duration-300 ${
                 door ? "bg-amber-500/15 border-amber-500/40" : "bg-emerald-500/10 border-emerald-500/30"
               }`}
             >
@@ -435,32 +534,55 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
   }
 
   function renderCurtainControls() {
-    const pct = Number(getStatusVal<number>(device, "percent_control") ?? getStatusVal<number>(device, "percent_state") ?? 0);
+    const pct = Number(
+      getStatusVal<number>(device, "percent_control") ??
+        getStatusVal<number>(device, "percent_state") ??
+        0
+    );
+    // Visual curtain fabric width per side: 0% open => 50% width each; 100% open => 6% folded at edges
+    const panelWidthPct = Math.max(6, ((100 - pct) / 100) * 50);
+
     return (
       <div className="space-y-3 mt-3">
-        <div>
-          <div className="flex justify-between text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
-            <span>ตำแหน่งม่าน</span>
-            <span className="font-bold text-indigo-400">{pct}%</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            defaultValue={pct}
-            key={`${device.id}-curtain-${pct}`}
-            onMouseUp={(e) => send([{ code: "percent_control", value: Number(e.currentTarget.value) }])}
-            onTouchEnd={(e) => send([{ code: "percent_control", value: Number(e.currentTarget.value) }])}
-            disabled={!device.online || busy}
-            className="w-full h-1.5 rounded-lg cursor-pointer"
+        {/* Animated dual-panel curtain visual */}
+        <div
+          className="relative h-9 rounded-xl overflow-hidden border flex items-center justify-center"
+          style={{
+            borderColor: "var(--border-subtle)",
+            background: "linear-gradient(180deg, rgba(56,189,248,0.14), rgba(99,102,241,0.06))",
+          }}
+        >
+          <div
+            className="absolute left-0 top-0 bottom-0 bg-indigo-500/45 border-r border-indigo-400/50 transition-all duration-500"
+            style={{ width: `${panelWidthPct}%`, transitionTimingFunction: "var(--ease-calm)" }}
           />
+          <div
+            className="absolute right-0 top-0 bottom-0 bg-indigo-500/45 border-l border-indigo-400/50 transition-all duration-500"
+            style={{ width: `${panelWidthPct}%`, transitionTimingFunction: "var(--ease-calm)" }}
+          />
+          <span className="relative z-10 text-[11px] font-bold text-indigo-300">
+            <AnimatedNumber value={pct} suffix="%" durationMs={350} />
+          </span>
         </div>
+
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          defaultValue={pct}
+          key={`${device.id}-curtain-${pct}`}
+          onMouseUp={(e) => send([{ code: "percent_control", value: Number(e.currentTarget.value) }])}
+          onTouchEnd={(e) => send([{ code: "percent_control", value: Number(e.currentTarget.value) }])}
+          disabled={!device.online || busy}
+          className="w-full h-1.5 rounded-lg cursor-pointer"
+        />
+
         <div className="grid grid-cols-3 gap-1.5">
           <button
             onClick={() => send([{ code: "control", value: "open" }])}
             disabled={!device.online || busy}
-            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-indigo-400 transition cursor-pointer"
+            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-indigo-400 cursor-pointer tactile-press"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <ChevronUp className="w-3.5 h-3.5" /> {t.open}
@@ -468,7 +590,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
           <button
             onClick={() => send([{ code: "control", value: "stop" }])}
             disabled={!device.online || busy}
-            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-amber-400 transition cursor-pointer"
+            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-amber-400 cursor-pointer tactile-press"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <Square className="w-3 h-3" /> {t.stop}
@@ -476,7 +598,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
           <button
             onClick={() => send([{ code: "control", value: "close" }])}
             disabled={!device.online || busy}
-            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-indigo-400 transition cursor-pointer"
+            className="py-1.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-1 hover:border-indigo-400 cursor-pointer tactile-press"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <ChevronDown className="w-3.5 h-3.5" /> {t.close}
@@ -496,27 +618,23 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
       <div className="space-y-2.5 mt-3">
         <div className="flex items-center justify-between text-xs">
           <span style={{ color: "var(--text-secondary)" }}>{t.motionDetect}</span>
-          <button
-            onClick={() => send([{ code: "motion_switch", value: !motion }])}
+          <TactileToggle
+            checked={motion}
+            accent="emerald"
             disabled={!device.online || busy}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-              motion ? "bg-emerald-500/20 text-emerald-400" : "bg-slate-700/50 text-slate-400"
-            }`}
-          >
-            {motion ? t.on : t.off}
-          </button>
+            label={t.motionDetect}
+            onChange={() => send([{ code: "motion_switch", value: !motion }])}
+          />
         </div>
         <div className="flex items-center justify-between text-xs">
           <span style={{ color: "var(--text-secondary)" }}>{t.statusLed}</span>
-          <button
-            onClick={() => send([{ code: "basic_indicator", value: !indicator }])}
+          <TactileToggle
+            checked={indicator}
+            accent="sky"
             disabled={!device.online || busy}
-            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-              indicator ? "bg-sky-500/20 text-sky-400" : "bg-slate-700/50 text-slate-400"
-            }`}
-          >
-            {indicator ? t.on : t.off}
-          </button>
+            label={t.statusLed}
+            onChange={() => send([{ code: "basic_indicator", value: !indicator }])}
+          />
         </div>
         <div className="flex items-center justify-between text-xs">
           <span style={{ color: "var(--text-secondary)" }}>{t.nightVision}</span>
@@ -526,7 +644,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
                 key={v}
                 onClick={() => send([{ code: "basic_nightvision", value: v }])}
                 disabled={!device.online || busy}
-                className={`px-2 py-0.5 rounded-md text-[10px] uppercase cursor-pointer ${
+                className={`px-2 py-0.5 rounded-md text-[10px] uppercase cursor-pointer tactile-press ${
                   night === v ? "bg-rose-500/20 text-rose-400 font-semibold" : "border"
                 }`}
                 style={night !== v ? { borderColor: "var(--border-subtle)" } : undefined}
@@ -547,7 +665,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
 
   function renderGenericControls() {
     return (
-      <div className="space-y-2 mt-3">
+      <div className="space-y-2.5 mt-3">
         {device.status.map((st) => {
           const spec = device.functions?.find((f) => f.code === st.code);
           if (typeof st.value === "boolean") {
@@ -556,15 +674,13 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
                 <span className="capitalize" style={{ color: "var(--text-secondary)" }}>
                   {st.code.replace(/_/g, " ")}
                 </span>
-                <button
-                  onClick={() => send([{ code: st.code, value: !st.value }])}
+                <TactileToggle
+                  checked={st.value}
+                  accent="sky"
                   disabled={!device.online || busy}
-                  className={`px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                    st.value ? "bg-sky-500 text-white" : "bg-slate-700/60 text-slate-300"
-                  }`}
-                >
-                  {st.value ? t.on : t.off}
-                </button>
+                  label={st.code}
+                  onChange={() => send([{ code: st.code, value: !st.value }])}
+                />
               </div>
             );
           }
@@ -584,7 +700,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
                           key={opt}
                           onClick={() => send([{ code: st.code, value: opt }])}
                           disabled={!device.online || busy}
-                          className={`px-2 py-0.5 rounded-md text-[10px] uppercase cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-md text-[10px] uppercase cursor-pointer tactile-press ${
                             st.value === opt
                               ? "bg-sky-500/20 text-sky-400 border border-sky-500/40 font-semibold"
                               : "border"
@@ -608,7 +724,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
               <span className="capitalize" style={{ color: "var(--text-secondary)" }}>
                 {st.code.replace(/_/g, " ")}
               </span>
-              <span className="font-semibold text-emerald-400">
+              <span className="font-semibold text-emerald-400 tabular-nums">
                 {String(st.value)}
                 {st.code === "pm25" ? " µg/m³" : ""}
               </span>
@@ -621,15 +737,16 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
 
   return (
     <div
-      className={`rounded-2xl p-4 transition-all duration-200 flex flex-col justify-between ${
-        active ? "glass-card-active shadow-lg shadow-sky-500/5" : "glass-card"
+      className={`stagger-item rounded-2xl p-4 flex flex-col justify-between hover:-translate-y-0.5 ${
+        active ? "glass-card-active shadow-lg shadow-sky-500/8" : "glass-card"
       } ${!device.online ? "opacity-65" : ""}`}
+      style={{ "--stagger-index": index } as React.CSSProperties}
     >
       <div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors duration-300 ${
                 active ? "bg-sky-500/15" : "bg-slate-500/10"
               }`}
             >
@@ -653,7 +770,7 @@ export default function DeviceCard({ device, lang, onSendCommands }: DeviceCardP
             }`}
           >
             {device.online ? (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 gentle-breath" />
             ) : (
               <WifiOff className="w-2.5 h-2.5" />
             )}

@@ -30,6 +30,7 @@ import LoginView from "./LoginView";
 import DeviceCard, { isDeviceActive } from "./DeviceCard";
 import AnalyticsView from "./AnalyticsView";
 import SettingsView from "./SettingsView";
+import { AnimatedNumber, CircularGauge } from "./MotionPrimitives";
 
 type TabKey = "dashboard" | "analytics" | "settings";
 type StatusFilter = "all" | "online" | "offline" | "active";
@@ -120,9 +121,11 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
   }, []);
 
   useEffect(() => {
-    if (user) {
-      loadData();
-    }
+    if (!user) return;
+    const id = setTimeout(() => {
+      void loadData(false);
+    }, 0);
+    return () => clearTimeout(id);
   }, [user, loadData]);
 
   // Auto-refresh interval
@@ -218,7 +221,13 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
       return tp.value > 100 ? tp.value / 10 : tp.value;
     })
     .filter((v): v is number => v !== null);
-  const avgTemp = temps.length > 0 ? (temps.reduce((a, b) => a + b, 0) / temps.length).toFixed(1) : "--";
+  const avgTempNum =
+    temps.length > 0 ? temps.reduce((a, b) => a + b, 0) / temps.length : null;
+
+  const onlinePct = devices.length > 0 ? (onlineCount / devices.length) * 100 : 0;
+  const activePct = onlineCount > 0 ? (activeCount / onlineCount) * 100 : 0;
+  const powerPct = Math.min(100, (totalPowerW / 1200) * 100);
+  const tempPct = avgTempNum !== null ? Math.min(100, Math.max(0, ((avgTempNum - 16) / 20) * 100)) : 0;
 
   if (!user) {
     return (
@@ -291,9 +300,9 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
                 <button
                   key={item.key}
                   onClick={() => setTab(item.key)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all duration-250 cursor-pointer tactile-press ${
                     isCurrent
-                      ? "bg-sky-500 text-white shadow-sm"
+                      ? "bg-sky-500 text-white shadow-sm shadow-sky-500/30"
                       : "hover:bg-sky-500/10"
                   }`}
                 >
@@ -308,7 +317,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               onClick={() => setLang((l) => (l === "th" ? "en" : "th"))}
-              className="p-2 rounded-xl border text-xs font-semibold flex items-center gap-1 hover:border-sky-400 transition cursor-pointer"
+              className="p-2 rounded-xl border text-xs font-semibold flex items-center gap-1 hover:border-sky-400 cursor-pointer tactile-press"
               style={{ borderColor: "var(--border-subtle)" }}
               title="Switch Language"
             >
@@ -318,7 +327,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
 
             <button
               onClick={() => setTheme((th) => (th === "dark" ? "light" : "dark"))}
-              className="p-2 rounded-xl border hover:border-sky-400 transition cursor-pointer"
+              className="p-2 rounded-xl border hover:border-sky-400 cursor-pointer tactile-press"
               style={{ borderColor: "var(--border-subtle)" }}
               title="Toggle Theme"
             >
@@ -336,7 +345,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
               </div>
               <button
                 onClick={handleLogout}
-                className="p-2 rounded-xl border text-rose-400 hover:bg-rose-500/15 transition cursor-pointer"
+                className="p-2 rounded-xl border text-rose-400 hover:bg-rose-500/15 cursor-pointer tactile-press"
                 style={{ borderColor: "var(--border-subtle)" }}
                 title={t.logout}
               >
@@ -360,7 +369,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
               <button
                 key={item.key}
                 onClick={() => setTab(item.key)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all duration-200 ${
                   tab === item.key ? "bg-sky-500/20 text-sky-400" : ""
                 }`}
               >
@@ -381,7 +390,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
         {tab === "dashboard" && (
-          <div className="space-y-6">
+          <div key="tab-dashboard" className="space-y-6 calm-enter">
             {warning && (
               <div className="p-4 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2.5">
                 <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -389,47 +398,60 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
               </div>
             )}
 
-            {/* KPI Summary Row */}
+            {/* Animated KPI Summary Row with Circular Gauges */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-emerald-500/15 flex items-center justify-center">
-                  <Wifi className="w-5 h-5 text-emerald-400" />
-                </div>
+              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5 hover:-translate-y-0.5">
+                <CircularGauge percent={onlinePct} color="#34d399">
+                  <Wifi className="w-4 h-4 text-emerald-400" />
+                </CircularGauge>
                 <div>
                   <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>{t.kpiOnline}</div>
                   <div className="text-xl font-bold">
-                    {onlineCount} <span className="text-xs font-normal" style={{ color: "var(--text-muted)" }}>/ {devices.length}</span>
+                    <AnimatedNumber value={onlineCount} />{" "}
+                    <span className="text-xs font-normal" style={{ color: "var(--text-muted)" }}>
+                      / {devices.length}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-sky-500/15 flex items-center justify-center">
-                  <Power className="w-5 h-5 text-sky-400" />
-                </div>
+              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5 hover:-translate-y-0.5">
+                <CircularGauge percent={activePct} color="#38bdf8">
+                  <Power className="w-4 h-4 text-sky-400" />
+                </CircularGauge>
                 <div>
                   <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>{t.kpiActive}</div>
-                  <div className="text-xl font-bold text-sky-400">{activeCount}</div>
+                  <div className="text-xl font-bold text-sky-400">
+                    <AnimatedNumber value={activeCount} />
+                  </div>
                 </div>
               </div>
 
-              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 flex items-center justify-center">
-                  <Zap className="w-5 h-5 text-amber-400" />
-                </div>
+              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5 hover:-translate-y-0.5">
+                <CircularGauge percent={powerPct} color="#fbbf24">
+                  <Zap className="w-4 h-4 text-amber-400" />
+                </CircularGauge>
                 <div>
                   <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>{t.kpiPower}</div>
-                  <div className="text-xl font-bold text-amber-400">{totalPowerW.toFixed(0)} W</div>
+                  <div className="text-xl font-bold text-amber-400">
+                    <AnimatedNumber value={totalPowerW} suffix=" W" />
+                  </div>
                 </div>
               </div>
 
-              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5">
-                <div className="w-10 h-10 rounded-xl bg-cyan-500/15 flex items-center justify-center">
-                  <Thermometer className="w-5 h-5 text-cyan-400" />
-                </div>
+              <div className="glass-card rounded-2xl p-4 flex items-center gap-3.5 hover:-translate-y-0.5">
+                <CircularGauge percent={tempPct} color="#22d3ee">
+                  <Thermometer className="w-4 h-4 text-cyan-400" />
+                </CircularGauge>
                 <div>
                   <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>{t.kpiTemp}</div>
-                  <div className="text-xl font-bold text-cyan-400">{avgTemp}°C</div>
+                  <div className="text-xl font-bold text-cyan-400">
+                    {avgTempNum !== null ? (
+                      <AnimatedNumber value={avgTempNum} decimals={1} suffix="°C" />
+                    ) : (
+                      "--"
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -448,17 +470,17 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
                     <button
                       key={scene.id}
                       onClick={() => handleTriggerScene(scene)}
-                      className="glass-card rounded-2xl p-3.5 text-left hover:border-sky-400/60 hover:-translate-y-0.5 transition-all cursor-pointer group"
+                      className="glass-card rounded-2xl p-3.5 text-left hover:border-sky-400/60 hover:-translate-y-0.5 cursor-pointer group tactile-press"
                     >
                       <div className="flex items-center gap-2.5">
                         <div
-                          className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                          className="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:scale-110"
                           style={{ backgroundColor: `${scene.color}22` }}
                         >
                           {renderSceneIcon(scene.icon, scene.color)}
                         </div>
                         <div className="min-w-0">
-                          <div className="font-semibold text-xs sm:text-sm truncate group-hover:text-sky-400 transition">
+                          <div className="font-semibold text-xs sm:text-sm truncate group-hover:text-sky-400 transition-colors">
                             {lang === "en" && scene.nameEn ? scene.nameEn : scene.name}
                           </div>
                           <div className="text-[10px] truncate" style={{ color: "var(--text-muted)" }}>
@@ -478,9 +500,9 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 <button
                   onClick={() => setSelectedRoom("ALL")}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 cursor-pointer tactile-press ${
                     selectedRoom === "ALL"
-                      ? "bg-sky-500 text-white shadow-sm"
+                      ? "bg-sky-500 text-white shadow-sm shadow-sky-500/25"
                       : "glass-card hover:border-sky-400/50"
                   }`}
                 >
@@ -490,9 +512,9 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
                   <button
                     key={room}
                     onClick={() => setSelectedRoom(room)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition cursor-pointer ${
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 cursor-pointer tactile-press ${
                       selectedRoom === room
-                        ? "bg-sky-500 text-white shadow-sm"
+                        ? "bg-sky-500 text-white shadow-sm shadow-sky-500/25"
                         : "glass-card hover:border-sky-400/50"
                     }`}
                   >
@@ -535,7 +557,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
 
                 <button
                   onClick={() => setAutoRefresh((v) => !v)}
-                  className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-xl border text-xs flex items-center gap-1 cursor-pointer tactile-press ${
                     autoRefresh ? "border-emerald-500/40 text-emerald-400" : ""
                   }`}
                   style={!autoRefresh ? { borderColor: "var(--border-subtle)" } : undefined}
@@ -548,7 +570,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
                 <button
                   onClick={() => loadData(false)}
                   disabled={loadingDevices}
-                  className="px-3 py-1.5 rounded-xl glass-card text-xs font-medium flex items-center gap-1.5 hover:border-sky-400 transition cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl glass-card text-xs font-medium flex items-center gap-1.5 hover:border-sky-400 cursor-pointer tactile-press"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loadingDevices ? "animate-spin" : ""}`} />
                   <span className="hidden sm:inline">{t.refresh}</span>
@@ -556,18 +578,22 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
               </div>
             </div>
 
-            {/* Devices Grid */}
+            {/* Staggered Devices Grid */}
             {filteredDevices.length === 0 ? (
-              <div className="glass-card rounded-2xl p-12 text-center text-sm" style={{ color: "var(--text-muted)" }}>
+              <div className="glass-card rounded-2xl p-12 text-center text-sm calm-enter" style={{ color: "var(--text-muted)" }}>
                 {t.noDevices}
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                {filteredDevices.map((device) => (
+              <div
+                key={`${selectedRoom}-${statusFilter}`}
+                className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+              >
+                {filteredDevices.map((device, idx) => (
                   <DeviceCard
                     key={device.id}
                     device={device}
                     lang={lang}
+                    index={idx}
                     onSendCommands={handleSendCommands}
                   />
                 ))}
@@ -576,23 +602,29 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
           </div>
         )}
 
-        {tab === "analytics" && <AnalyticsView lang={lang} />}
+        {tab === "analytics" && (
+          <div key="tab-analytics" className="calm-enter">
+            <AnalyticsView lang={lang} />
+          </div>
+        )}
 
         {tab === "settings" && (
-          <SettingsView
-            lang={lang}
-            currentUser={user}
-            onSettingsUpdated={() => {
-              loadData();
-              showToast("✅ อัปเดตการตั้งค่าเรียบร้อย");
-            }}
-          />
+          <div key="tab-settings" className="calm-enter">
+            <SettingsView
+              lang={lang}
+              currentUser={user}
+              onSettingsUpdated={() => {
+                loadData();
+                showToast("✅ อัปเดตการตั้งค่าเรียบร้อย");
+              }}
+            />
+          </div>
         )}
       </main>
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900/95 border border-sky-500/40 text-white text-xs font-medium shadow-2xl">
+        <div className="toast-enter fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900/95 border border-sky-500/40 text-white text-xs font-medium shadow-2xl">
           {toast}
         </div>
       )}
