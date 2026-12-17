@@ -31,6 +31,7 @@ import DeviceCard, { isDeviceActive } from "./DeviceCard";
 import AnalyticsView from "./AnalyticsView";
 import SettingsView from "./SettingsView";
 import { AnimatedNumber, CircularGauge } from "./MotionPrimitives";
+import AiChatDrawer from "./AiChatDrawer";
 
 type TabKey = "dashboard" | "analytics" | "settings";
 type StatusFilter = "all" | "online" | "offline" | "active";
@@ -622,9 +623,12 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
         )}
       </main>
 
+      {/* AI Smart Home Assistant Drawer */}
+      <AiChatDrawer lang={lang} onDevicesChanged={() => void loadData(true)} />
+
       {/* Toast Notification */}
       {toast && (
-        <div className="toast-enter fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900/95 border border-sky-500/40 text-white text-xs font-medium shadow-2xl">
+        <div className="toast-enter fixed bottom-20 right-5 z-50 px-4 py-3 rounded-2xl bg-slate-900/95 border border-sky-500/40 text-white text-xs font-medium shadow-2xl">
           {toast}
         </div>
       )}

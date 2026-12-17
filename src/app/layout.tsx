@@ -1,17 +1,5 @@
 import type { Metadata } from "next";
-import { Inter, Noto_Sans_Thai } from "next/font/google";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-});
-
-const notoThai = Noto_Sans_Thai({
-  subsets: ["thai", "latin"],
-  weight: ["300", "400", "500", "600", "700"],
-  variable: "--font-noto-thai",
-});
 
 export const metadata: Metadata = {
   title: "Smart Life Hub — ศูนย์ควบคุมบ้านอัจฉริยะ",
@@ -24,7 +12,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="th" className={`${inter.variable} ${notoThai.variable}`}>
+    <html lang="th">
       <body className="antialiased">{children}</body>
     </html>
   );
