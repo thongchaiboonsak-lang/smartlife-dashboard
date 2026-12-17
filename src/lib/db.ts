@@ -3,7 +3,15 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import type { ActivityLog, AppSettings, TelemetryPoint, TuyaRegion, User, UserRole } from "./types";
+import type {
+  ActivityLog,
+  AppSettings,
+  SmartDevice,
+  TelemetryPoint,
+  TuyaRegion,
+  User,
+  UserRole,
+} from "./types";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "smartlife.db");
@@ -63,6 +71,12 @@ function initDatabase(): Database.Database {
 
     CREATE INDEX IF NOT EXISTS idx_activity_logs_time
       ON activity_logs(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS device_cache (
+      id TEXT PRIMARY KEY,
+      data TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   seedInitialData(db);
@@ -80,6 +94,7 @@ function seedInitialData(db: Database.Database) {
     tuya_region: "us",
     tuya_uid: "",
     tuya_home_id: "",
+    tuya_pulsar_enabled: "true",
     refresh_interval_sec: "10",
     jwt_secret: crypto.randomBytes(32).toString("hex"),
   };
@@ -229,6 +244,7 @@ export function getAppSettings(): AppSettings {
     tuyaRegion: (getSetting("tuya_region") as TuyaRegion) || "us",
     tuyaUid: getSetting("tuya_uid") || "",
     tuyaHomeId: getSetting("tuya_home_id") || "",
+    tuyaPulsarEnabled: getSetting("tuya_pulsar_enabled") !== "false",
     refreshIntervalSec: Number(getSetting("refresh_interval_sec") || "10") || 10,
   };
 }
@@ -242,6 +258,9 @@ export function updateAppSettings(partial: Partial<AppSettings>): AppSettings {
   if (partial.tuyaRegion !== undefined) setSetting("tuya_region", partial.tuyaRegion);
   if (partial.tuyaUid !== undefined) setSetting("tuya_uid", partial.tuyaUid.trim());
   if (partial.tuyaHomeId !== undefined) setSetting("tuya_home_id", partial.tuyaHomeId.trim());
+  if (partial.tuyaPulsarEnabled !== undefined) {
+    setSetting("tuya_pulsar_enabled", partial.tuyaPulsarEnabled ? "true" : "false");
+  }
   if (partial.refreshIntervalSec !== undefined) {
     setSetting("refresh_interval_sec", String(Math.max(3, Math.min(300, partial.refreshIntervalSec))));
   }
@@ -463,4 +482,56 @@ export function getActivityLogs(limit = 50): ActivityLog[] {
     source: r.source,
     createdAt: r.created_at,
   }));
+}
+
+// --- Device Cache helpers ---
+
+export function getCachedDevicesFromDb(): { devices: SmartDevice[]; updatedAt: number } | null {
+  const db = getDb();
+  const rows = db
+    .prepare(`SELECT data, updated_at FROM device_cache ORDER BY id ASC`)
+    .all() as Array<{ data: string; updated_at: number }>;
+  if (rows.length === 0) return null;
+
+  const devices: SmartDevice[] = [];
+  let latest = 0;
+  for (const row of rows) {
+    try {
+      devices.push(JSON.parse(row.data) as SmartDevice);
+      if (row.updated_at > latest) latest = row.updated_at;
+    } catch {
+      // skip malformed cache row
+    }
+  }
+  return devices.length > 0 ? { devices, updatedAt: latest } : null;
+}
+
+export function saveCachedDevicesToDb(devices: SmartDevice[]): void {
+  const db = getDb();
+  const now = Date.now();
+  const upsert = db.prepare(
+    `INSERT INTO device_cache (id, data, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
+  );
+  const tx = db.transaction(() => {
+    const ids = devices.map((d) => d.id);
+    if (ids.length === 0) {
+      db.prepare(`DELETE FROM device_cache`).run();
+      return;
+    }
+    const placeholders = ids.map(() => "?").join(",");
+    db.prepare(`DELETE FROM device_cache WHERE id NOT IN (${placeholders})`).run(...ids);
+    for (const d of devices) {
+      upsert.run(d.id, JSON.stringify(d), now);
+    }
+  });
+  tx();
+}
+
+export function upsertCachedDeviceInDb(device: SmartDevice): void {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO device_cache (id, data, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
+  ).run(device.id, JSON.stringify(device), Date.now());
 }

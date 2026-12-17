@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { addActivityLog, getAppSettings, updateAppSettings } from "@/lib/db";
+import { invalidateDeviceCache } from "@/lib/device-stream";
+import { getPulsarStatus, restartPulsar } from "@/lib/tuya-pulsar";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -15,6 +17,7 @@ export async function GET() {
       tuyaAccessSecret: settings.tuyaAccessSecret ? "••••••••" : "",
       hasSecret: Boolean(settings.tuyaAccessSecret),
     },
+    pulsar: getPulsarStatus(),
   });
 }
 
@@ -37,9 +40,14 @@ export async function PUT(request: Request) {
       tuyaRegion: body.tuyaRegion,
       tuyaUid: typeof body.tuyaUid === "string" ? body.tuyaUid : undefined,
       tuyaHomeId: typeof body.tuyaHomeId === "string" ? body.tuyaHomeId : undefined,
+      tuyaPulsarEnabled:
+        typeof body.tuyaPulsarEnabled === "boolean" ? body.tuyaPulsarEnabled : undefined,
       refreshIntervalSec:
         body.refreshIntervalSec !== undefined ? Number(body.refreshIntervalSec) : undefined,
     });
+
+    invalidateDeviceCache();
+    restartPulsar();
 
     addActivityLog({
       userId: user.id,
@@ -57,6 +65,7 @@ export async function PUT(request: Request) {
         tuyaAccessSecret: updated.tuyaAccessSecret ? "••••••••" : "",
         hasSecret: Boolean(updated.tuyaAccessSecret),
       },
+      pulsar: getPulsarStatus(),
     });
   } catch (err) {
     return NextResponse.json(

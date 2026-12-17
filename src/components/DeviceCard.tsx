@@ -230,11 +230,31 @@ export default function DeviceCard({ device, lang, index = 0, onSendCommands }: 
   }
 
   function renderSwitchControls() {
-    const switches = device.status.filter(
-      (s) => typeof s.value === "boolean" && (s.code === "switch" || s.code.startsWith("switch_"))
-    );
+    const switches = device.status
+      .filter(
+        (s) =>
+          typeof s.value === "boolean" &&
+          (s.code === "switch" || /^switch_\d+$/.test(s.code) || s.code === "switch_1")
+      )
+      .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+
+    const rawPower = getStatusVal<number>(device, "cur_power");
+    const wattsNum =
+      typeof rawPower === "number" ? (rawPower > 500 ? rawPower / 10 : rawPower) : null;
+
     return (
       <div className="space-y-2 mt-4">
+        {wattsNum !== null && (
+          <div
+            className="flex items-center justify-between px-3 py-1.5 rounded-xl border text-xs"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
+            <span style={{ color: "var(--text-secondary)" }}>กำลังไฟรวม</span>
+            <span className="font-bold text-amber-400">
+              <AnimatedNumber value={wattsNum} decimals={1} suffix=" W" />
+            </span>
+          </div>
+        )}
         {switches.map((sw, idx) => {
           const isOn = Boolean(sw.value);
           return (
@@ -379,18 +399,22 @@ export default function DeviceCard({ device, lang, index = 0, onSendCommands }: 
   }
 
   function renderAcControls() {
-    const isOn = Boolean(getStatusVal<boolean>(device, "switch"));
-    const tempSet = Number(getStatusVal<number>(device, "temp_set") ?? 25);
+    const swCode = device.status.some((s) => s.code === "power") ? "power" : "switch";
+    const tempCode = device.status.some((s) => s.code === "temp") ? "temp" : "temp_set";
+    const fanCode = device.status.some((s) => s.code === "wind") ? "wind" : "fan_speed_enum";
+
+    const isOn = Boolean(getStatusVal<boolean | string | number>(device, swCode));
+    const tempSet = Number(getStatusVal<number>(device, tempCode) ?? 25);
     const tempCur = getStatusVal<number>(device, "temp_current");
     const mode = String(getStatusVal<string>(device, "mode") || "cool");
-    const fan = String(getStatusVal<string>(device, "fan_speed_enum") || "auto");
+    const fan = String(getStatusVal<string>(device, fanCode) || "auto");
 
     return (
       <div className="space-y-3 mt-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <button
-              onClick={() => send([{ code: "temp_set", value: Math.max(16, tempSet - 1) }])}
+              onClick={() => send([{ code: tempCode, value: Math.max(16, tempSet - 1) }])}
               disabled={!device.online || busy || !isOn}
               className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-cyan-400 disabled:opacity-40 cursor-pointer tactile-press"
               style={{ borderColor: "var(--border-subtle)" }}
@@ -408,7 +432,7 @@ export default function DeviceCard({ device, lang, index = 0, onSendCommands }: 
               )}
             </div>
             <button
-              onClick={() => send([{ code: "temp_set", value: Math.min(30, tempSet + 1) }])}
+              onClick={() => send([{ code: tempCode, value: Math.min(30, tempSet + 1) }])}
               disabled={!device.online || busy || !isOn}
               className="w-8 h-8 rounded-xl border flex items-center justify-center hover:border-cyan-400 disabled:opacity-40 cursor-pointer tactile-press"
               style={{ borderColor: "var(--border-subtle)" }}
@@ -426,7 +450,7 @@ export default function DeviceCard({ device, lang, index = 0, onSendCommands }: 
               accent="cyan"
               disabled={!device.online || busy}
               label={device.name}
-              onChange={() => send([{ code: "switch", value: !isOn }])}
+              onChange={() => send([{ code: swCode, value: !isOn }])}
             />
           </div>
         </div>
@@ -451,7 +475,7 @@ export default function DeviceCard({ device, lang, index = 0, onSendCommands }: 
           {["auto", "low", "mid", "high"].map((f) => (
             <button
               key={f}
-              onClick={() => send([{ code: "fan_speed_enum", value: f }])}
+              onClick={() => send([{ code: fanCode, value: f }])}
               disabled={!device.online || busy || !isOn}
               className={`py-1 rounded-lg text-[10px] uppercase transition-all duration-200 cursor-pointer disabled:opacity-40 tactile-press ${
                 fan === f ? "bg-indigo-500/20 text-indigo-400 border border-indigo-500/40" : "border"

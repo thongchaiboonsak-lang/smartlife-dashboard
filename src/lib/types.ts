@@ -12,37 +12,43 @@ export type TuyaRegion = "us" | "eu" | "sg" | "in" | "cn" | "we";
 
 export const TUYA_REGION_ENDPOINTS: Record<
   TuyaRegion,
-  { name: string; nameTh: string; endpoint: string }
+  { name: string; nameTh: string; endpoint: string; pulsarEndpoint: string }
 > = {
   us: {
     name: "Western America (US)",
     nameTh: "อเมริกาตะวันตก (Western America — แนะนำสำหรับไทย)",
     endpoint: "https://openapi.tuyaus.com",
+    pulsarEndpoint: "wss://mqe.tuyaus.com:8285",
   },
   eu: {
     name: "Central Europe (EU)",
     nameTh: "ยุโรปกลาง (Central Europe)",
     endpoint: "https://openapi.tuyaeu.com",
+    pulsarEndpoint: "wss://mqe.tuyaeu.com:8285",
   },
   sg: {
     name: "Singapore (SG)",
     nameTh: "สิงคโปร์ (Singapore)",
     endpoint: "https://openapi-sg.iotbing.com",
+    pulsarEndpoint: "wss://mqe-sg.iotbing.com:8285",
   },
   in: {
     name: "India (IN)",
     nameTh: "อินเดีย (India)",
     endpoint: "https://openapi.tuyain.com",
+    pulsarEndpoint: "wss://mqe.tuyain.com:8285",
   },
   cn: {
     name: "China (CN)",
     nameTh: "จีน (China)",
     endpoint: "https://openapi.tuyacn.com",
+    pulsarEndpoint: "wss://mqe.tuyacn.com:8285",
   },
   we: {
     name: "Western Europe (WE)",
     nameTh: "ยุโรปตะวันตก (Western Europe)",
     endpoint: "https://openapi-weaz.tuyaeu.com",
+    pulsarEndpoint: "wss://mqe-weaz.tuyaeu.com:8285",
   },
 };
 
@@ -53,7 +59,18 @@ export interface AppSettings {
   tuyaRegion: TuyaRegion;
   tuyaUid: string;
   tuyaHomeId: string;
+  tuyaPulsarEnabled?: boolean;
   refreshIntervalSec: number;
+}
+
+export interface PulsarRuntimeStatus {
+  connected: boolean;
+  state: "disconnected" | "connecting" | "connected" | "error";
+  endpoint?: string;
+  lastMessageAt?: number;
+  lastEventSummary?: string;
+  messagesReceived: number;
+  error?: string;
 }
 
 export type SmartCategory =

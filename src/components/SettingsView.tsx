@@ -12,10 +12,14 @@ import {
   Save,
   Wifi,
   ShieldAlert,
+  Radio,
+  Zap,
+  RefreshCw,
 } from "lucide-react";
 import {
   TUYA_REGION_ENDPOINTS,
   type AppSettings,
+  type PulsarRuntimeStatus,
   type TuyaRegion,
   type User,
   type UserRole,
@@ -44,8 +48,11 @@ export default function SettingsView({
     tuyaRegion: "us",
     tuyaUid: "",
     tuyaHomeId: "",
+    tuyaPulsarEnabled: true,
     refreshIntervalSec: 10,
   });
+  const [pulsar, setPulsar] = useState<PulsarRuntimeStatus | null>(null);
+  const [pulsarBusy, setPulsarBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -64,6 +71,7 @@ export default function SettingsView({
       if (res.ok) {
         const data = await res.json();
         setSettings(data.settings);
+        if (data.pulsar) setPulsar(data.pulsar);
       }
       if (isAdmin) {
         const uRes = await apiFetch("/api/users");
@@ -93,6 +101,7 @@ export default function SettingsView({
         return;
       }
       setSettings(data.settings);
+      if (data.pulsar) setPulsar(data.pulsar);
       setStatusMsg({ ok: true, text: "บันทึกการตั้งค่าเรียบร้อยแล้ว" });
       onSettingsUpdated();
     } finally {
@@ -114,6 +123,28 @@ export default function SettingsView({
       setStatusMsg({ ok: Boolean(data.ok), text: data.message || data.error || "ทดสอบเสร็จสิ้น" });
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function handlePulsarAction(action: "restart" | "simulate") {
+    if (!isAdmin) return;
+    setPulsarBusy(true);
+    try {
+      const res = await apiFetch("/api/settings/pulsar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (data.pulsar) setPulsar(data.pulsar);
+      if (data.message) {
+        setStatusMsg({ ok: Boolean(data.ok), text: data.message });
+      }
+      if (action === "simulate" && data.ok) {
+        onSettingsUpdated();
+      }
+    } finally {
+      setPulsarBusy(false);
     }
   }
 
@@ -343,6 +374,92 @@ export default function SettingsView({
             </div>
           )}
         </form>
+      </div>
+
+      {/* Tuya Pulsar Real-time & Event Simulator */}
+      <div className="glass-card rounded-2xl p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <Radio className="w-5 h-5 text-emerald-400" />
+            <div>
+              <h2 className="text-base font-bold">Tuya Pulsar Real-time (WebSocket + SSE)</h2>
+              <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                รับสถานะอุปกรณ์แบบทันทีเมื่อกดสวิตช์จริงหรือค่าไฟเปลี่ยน ลดการยิง Tuya Cloud API ซ้ำซ้อน
+              </p>
+            </div>
+          </div>
+
+          <span
+            className={`px-3 py-1 rounded-full text-xs font-semibold border ${
+              pulsar?.connected
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+                : pulsar?.state === "connecting"
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-400"
+                  : pulsar?.state === "error"
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                    : "border-slate-500/30 bg-slate-500/10 text-slate-400"
+            }`}
+          >
+            {pulsar?.state || "disconnected"}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs mb-4">
+          <div className="p-3 rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div style={{ color: "var(--text-muted)" }}>Endpoint</div>
+            <div className="font-mono mt-1 truncate">
+              {pulsar?.endpoint || TUYA_REGION_ENDPOINTS[settings.tuyaRegion]?.pulsarEndpoint}
+            </div>
+          </div>
+          <div className="p-3 rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div style={{ color: "var(--text-muted)" }}>Events ที่รับแล้ว</div>
+            <div className="font-bold text-sm mt-1 tabular-nums">{pulsar?.messagesReceived ?? 0}</div>
+          </div>
+          <div className="p-3 rounded-xl border" style={{ borderColor: "var(--border-subtle)" }}>
+            <div style={{ color: "var(--text-muted)" }}>Event ล่าสุด</div>
+            <div className="mt-1 truncate">
+              {pulsar?.error || pulsar?.lastEventSummary || "ยังไม่มี Event"}
+            </div>
+          </div>
+        </div>
+
+        {isAdmin && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.tuyaPulsarEnabled !== false}
+                onChange={(e) =>
+                  setSettings((s) => ({ ...s, tuyaPulsarEnabled: e.target.checked }))
+                }
+                className="rounded border-slate-500"
+              />
+              <span>เปิดใช้ Tuya Pulsar อัตโนมัติในโหมด Live</span>
+            </label>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={pulsarBusy || settings.tuyaMode !== "live"}
+                onClick={() => handlePulsarAction("restart")}
+                className="px-4 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 hover:border-sky-400 transition cursor-pointer disabled:opacity-40"
+                style={{ borderColor: "var(--border-subtle)" }}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${pulsarBusy ? "animate-spin" : ""}`} />
+                Reconnect Pulsar
+              </button>
+              <button
+                type="button"
+                disabled={pulsarBusy}
+                onClick={() => handlePulsarAction("simulate")}
+                className="px-4 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 text-xs font-semibold flex items-center gap-1.5 hover:bg-emerald-500/25 transition cursor-pointer disabled:opacity-40"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Simulate Pulsar Event
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Step-by-Step Thai Tuya Setup Guide */}

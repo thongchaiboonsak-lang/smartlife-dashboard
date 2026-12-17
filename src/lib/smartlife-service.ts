@@ -1,52 +1,73 @@
-import { addActivityLog, getAppSettings, recordTelemetry } from "./db";
+import { addActivityLog, getAppSettings } from "./db";
+import {
+  applyDevicePatch,
+  captureDeviceTelemetry,
+  getCachedDevices,
+  setCachedDevices,
+} from "./device-stream";
 import { listMockDevices, listMockScenes, sendMockCommands, triggerMockScene } from "./mock-tuya";
 import { TuyaCloudClient } from "./tuya";
-import type { DeviceStatusItem, SmartDevice, SmartScene, User } from "./types";
+import { ensurePulsarRunning, getPulsarStatus } from "./tuya-pulsar";
+import type { DeviceStatusItem, PulsarRuntimeStatus, SmartDevice, SmartScene, User } from "./types";
 
-export async function fetchAllDevices(): Promise<{
+const LIVE_CACHE_TTL_PULSAR_MS = 60_000;
+const LIVE_CACHE_TTL_POLL_MS = 15_000;
+
+export async function fetchAllDevices(options?: { forceRefresh?: boolean }): Promise<{
   mode: "demo" | "live";
   devices: SmartDevice[];
+  cached?: boolean;
+  pulsar?: PulsarRuntimeStatus;
   warning?: string;
 }> {
   const settings = getAppSettings();
+  const forceRefresh = Boolean(options?.forceRefresh);
 
   if (settings.tuyaMode === "live" && settings.tuyaAccessId && settings.tuyaAccessSecret) {
+    ensurePulsarRunning();
+    const pulsar = getPulsarStatus();
+    const ttlMs = pulsar.connected ? LIVE_CACHE_TTL_PULSAR_MS : LIVE_CACHE_TTL_POLL_MS;
+    const cached = getCachedDevices("live");
+
+    if (!forceRefresh && cached && Date.now() - cached.updatedAt < ttlMs) {
+      return { mode: "live", devices: cached.devices, cached: true, pulsar };
+    }
+
     try {
       const client = new TuyaCloudClient(settings);
       const devices = await client.listDevices();
       captureDeviceTelemetry(devices);
-      return { mode: "live", devices };
+      setCachedDevices(devices, "live", "sync");
+      return { mode: "live", devices, cached: false, pulsar: getPulsarStatus() };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (cached && cached.devices.length > 0) {
+        return {
+          mode: "live",
+          devices: cached.devices,
+          cached: true,
+          pulsar,
+          warning: `ใช้ข้อมูลแคชชั่วคราว (Tuya Cloud: ${msg})`,
+        };
+      }
       return {
         mode: "live",
         devices: [],
+        pulsar,
         warning: `เชื่อมต่อ Tuya Cloud ไม่สำเร็จ: ${msg}`,
       };
     }
   }
 
+  const cachedDemo = getCachedDevices("demo");
+  if (!forceRefresh && cachedDemo) {
+    return { mode: "demo", devices: cachedDemo.devices, cached: true, pulsar: getPulsarStatus() };
+  }
+
   const devices = listMockDevices();
   captureDeviceTelemetry(devices);
-  return { mode: "demo", devices };
-}
-
-function captureDeviceTelemetry(devices: SmartDevice[]) {
-  for (const d of devices) {
-    if (!d.online) continue;
-    for (const s of d.status) {
-      if (s.code === "cur_power" && typeof s.value === "number") {
-        // Tuya cur_power is commonly scaled by 10 (e.g. 1850 => 185.0W)
-        const watts = s.value > 500 ? Number((s.value / 10).toFixed(1)) : s.value;
-        recordTelemetry(d.id, d.name, "power_w", watts);
-      } else if (s.code === "va_temperature" && typeof s.value === "number") {
-        const tempC = s.value > 100 ? Number((s.value / 10).toFixed(1)) : s.value;
-        recordTelemetry(d.id, d.name, "temperature_c", tempC);
-      } else if (s.code === "va_humidity" && typeof s.value === "number") {
-        recordTelemetry(d.id, d.name, "humidity_pct", s.value);
-      }
-    }
-  }
+  setCachedDevices(devices, "demo", "sync");
+  return { mode: "demo", devices, cached: false, pulsar: getPulsarStatus() };
 }
 
 export async function controlDevice(
@@ -64,6 +85,9 @@ export async function controlDevice(
   if (settings.tuyaMode === "live" && settings.tuyaAccessId && settings.tuyaAccessSecret) {
     const client = new TuyaCloudClient(settings);
     const ok = await client.sendCommands(deviceId, commands);
+    if (ok) {
+      applyDevicePatch(deviceId, { statusUpdates: commands }, "live", "command");
+    }
     addActivityLog({
       userId: user.id,
       username: user.username,
@@ -77,6 +101,7 @@ export async function controlDevice(
   }
 
   const updated = sendMockCommands(deviceId, commands);
+  applyDevicePatch(deviceId, { statusUpdates: updated.status }, "demo", "command");
   addActivityLog({
     userId: user.id,
     username: user.username,

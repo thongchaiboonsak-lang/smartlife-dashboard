@@ -23,7 +23,7 @@ import {
   Play,
   AlertTriangle,
 } from "lucide-react";
-import type { DeviceStatusItem, SmartDevice, SmartScene, User } from "@/lib/types";
+import type { DeviceStatusItem, PulsarRuntimeStatus, SmartDevice, SmartScene, User } from "@/lib/types";
 import { dict, type Lang } from "@/lib/i18n";
 import { apiFetch, clearStoredToken, getStoredToken } from "@/lib/api-client";
 import LoginView from "./LoginView";
@@ -52,6 +52,8 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
   const [warning, setWarning] = useState<string | null>(null);
   const [refreshIntervalSec, setRefreshIntervalSec] = useState(10);
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [pulsarStatus, setPulsarStatus] = useState<PulsarRuntimeStatus | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
   const [loadingDevices, setLoadingDevices] = useState(false);
 
   const [selectedRoom, setSelectedRoom] = useState<string>("ALL");
@@ -93,11 +95,11 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
       });
   }, [user]);
 
-  const loadData = useCallback(async (silent = false) => {
+  const loadData = useCallback(async (silent = false, force = false) => {
     if (!silent) setLoadingDevices(true);
     try {
       const [devRes, sceneRes] = await Promise.all([
-        apiFetch("/api/devices"),
+        apiFetch(`/api/devices${force ? "?force=1" : ""}`),
         apiFetch("/api/scenes"),
       ]);
       if (devRes.status === 401) {
@@ -111,6 +113,7 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
         setDevices(d.devices || []);
         setWarning(d.warning || null);
         if (d.refreshIntervalSec) setRefreshIntervalSec(d.refreshIntervalSec);
+        if (d.pulsar) setPulsarStatus(d.pulsar);
       }
       if (sceneRes.ok) {
         const s = await sceneRes.json();
@@ -124,19 +127,56 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
   useEffect(() => {
     if (!user) return;
     const id = setTimeout(() => {
-      void loadData(false);
+      void loadData(false, false);
     }, 0);
     return () => clearTimeout(id);
   }, [user, loadData]);
 
-  // Auto-refresh interval
+  // Real-time SSE stream (Tuya Pulsar + live command updates)
+  useEffect(() => {
+    if (!user) return;
+    const es = new EventSource("/api/devices/stream");
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data) as {
+          type: string;
+          devices?: SmartDevice[];
+          status?: PulsarRuntimeStatus;
+        };
+        if (msg.type === "devices_patch" && Array.isArray(msg.devices)) {
+          const patchMap = new Map(msg.devices.map((d) => [d.id, d]));
+          setDevices((prev) => {
+            if (prev.length === 0) return msg.devices || prev;
+            const next = prev.map((d) => patchMap.get(d.id) || d);
+            for (const d of msg.devices || []) {
+              if (!prev.some((p) => p.id === d.id)) next.push(d);
+            }
+            return next;
+          });
+        } else if (msg.type === "pulsar_status" && msg.status) {
+          setPulsarStatus(msg.status);
+        }
+      } catch {
+        // ignore malformed SSE payload
+      }
+    };
+    return () => {
+      setSseConnected(false);
+      es.close();
+    };
+  }, [user]);
+
+  // Auto-refresh interval (60s fallback when Pulsar is connected)
   useEffect(() => {
     if (!user || !autoRefresh || tab !== "dashboard") return;
+    const effectiveSec = pulsarStatus?.connected ? 60 : Math.max(3, refreshIntervalSec);
     const timer = setInterval(() => {
-      loadData(true);
-    }, Math.max(3, refreshIntervalSec) * 1000);
+      loadData(true, false);
+    }, effectiveSec * 1000);
     return () => clearInterval(timer);
-  }, [user, autoRefresh, refreshIntervalSec, tab, loadData]);
+  }, [user, autoRefresh, refreshIntervalSec, pulsarStatus?.connected, tab, loadData]);
 
   async function handleLogout() {
     clearStoredToken();
@@ -562,14 +602,38 @@ export default function SmartLifeApp({ initialUser }: SmartLifeAppProps) {
                     autoRefresh ? "border-emerald-500/40 text-emerald-400" : ""
                   }`}
                   style={!autoRefresh ? { borderColor: "var(--border-subtle)" } : undefined}
-                  title={autoRefresh ? t.autoRefreshOn : t.autoRefreshOff}
+                  title={
+                    pulsarStatus?.connected
+                      ? "Pulsar Real-time เชื่อมต่ออยู่ (Fallback Poll 60s)"
+                      : autoRefresh
+                        ? t.autoRefreshOn
+                        : t.autoRefreshOff
+                  }
                 >
                   {autoRefresh ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-                  <span>{refreshIntervalSec}s</span>
+                  <span>{pulsarStatus?.connected ? "Live" : `${refreshIntervalSec}s`}</span>
                 </button>
 
+                {sseConnected && (
+                  <span
+                    className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-medium ${
+                      pulsarStatus?.connected
+                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                        : "border-sky-500/30 bg-sky-500/10 text-sky-400"
+                    }`}
+                    title={pulsarStatus?.lastEventSummary || "SSE Stream Connected"}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                        pulsarStatus?.connected ? "bg-emerald-400" : "bg-sky-400"
+                      }`}
+                    />
+                    {pulsarStatus?.connected ? "Pulsar" : "SSE"}
+                  </span>
+                )}
+
                 <button
-                  onClick={() => loadData(false)}
+                  onClick={() => loadData(false, true)}
                   disabled={loadingDevices}
                   className="px-3 py-1.5 rounded-xl glass-card text-xs font-medium flex items-center gap-1.5 hover:border-sky-400 cursor-pointer tactile-press"
                 >
